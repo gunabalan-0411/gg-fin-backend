@@ -12,7 +12,7 @@ from sqlmodel import Session, select
 
 from app.api.deps import get_current_user
 from app.core.database import get_session
-from app.models.personal_records import PersonalAction, PersonalBorrow, PersonalGift, PersonalInvestment, PersonalLend, PersonalSaving
+from app.models.personal_records import PersonalAction, PersonalActionNote, PersonalBorrow, PersonalGift, PersonalInvestment, PersonalLend, PersonalSaving
 from app.models.user import User
 
 router = APIRouter()
@@ -527,6 +527,34 @@ def update_action(rid: int, patch: ActionPatch, session: Session = Depends(get_s
 def delete_action(rid: int, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
     session.delete(_own(session, PersonalAction, rid, user))
     session.commit()
+
+
+class ActionNote(BaseModel):
+    text: str = ""
+
+    @field_validator("text")
+    @classmethod
+    def _limit(cls, v: str) -> str:
+        if len(v) > 10000:
+            raise ValueError("the note is too long (10,000 characters at most)")
+        return v
+
+
+@router.get("/action-note", response_model=ActionNote)
+def get_action_note(session: Session = Depends(get_session), user: User = Depends(get_current_user)):
+    row = session.exec(select(PersonalActionNote).where(PersonalActionNote.user_id == user.id)).first()
+    return ActionNote(text=row.text if row else "")
+
+
+@router.put("/action-note", response_model=ActionNote)
+def save_action_note(payload: ActionNote, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
+    """One note per person: saving replaces it, saving an empty text clears it."""
+    row = session.exec(select(PersonalActionNote).where(PersonalActionNote.user_id == user.id)).first()
+    if row is None:
+        row = PersonalActionNote(user_id=user.id)
+    row.text = payload.text
+    _save(session, row)
+    return ActionNote(text=row.text)
 
 
 # ── gifts received ────────────────────────────────────────────────────────────────────────────────────────

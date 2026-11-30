@@ -1,5 +1,5 @@
 """
-Personal Finance > Actions: the person's money-move checklist (Actions / From / To / Amount / Balance / Status). Every row belongs to one login. PA-01 ... PA-12.
+Personal Finance > Actions: the person's money-move checklist (Actions / From / To / Amount / Balance / Status). Every row belongs to one login. PA-01 ... PA-14.
 """
 import pytest
 
@@ -141,3 +141,25 @@ def test_untick_all_clears_only_my_ticks(client):                               
     assert r.status_code == 200 and [a["is_done"] for a in r.json()] == [False, False]
     as_user(2)
     assert client.get(f"{P}/actions").json()[0]["is_done"] is True and client.get(f"{P}/actions").json()[0]["id"] == other
+
+
+# ── the note beside the checklist ─────────────────────────────────────────────────────────────────────────
+def test_the_note_starts_empty_is_saved_replaced_and_cleared(client):                                # PA-13
+    assert client.get(f"{P}/action-note").json() == {"text": ""}
+    assert client.put(f"{P}/action-note", json={"text": "Rent first, then the EMIs"}).json() == {"text": "Rent first, then the EMIs"}
+    assert client.get(f"{P}/action-note").json()["text"] == "Rent first, then the EMIs"
+    assert client.put(f"{P}/action-note", json={"text": "changed"}).status_code == 200          # saving again replaces, it does not add a second note
+    assert client.get(f"{P}/action-note").json()["text"] == "changed"
+    assert client.put(f"{P}/action-note", json={"text": ""}).json() == {"text": ""}
+    assert client.get(f"{P}/action-note").json() == {"text": ""}
+
+
+def test_a_note_is_private_and_limited_in_length(client):                                            # PA-14
+    client.put(f"{P}/action-note", json={"text": "mine"})
+    as_user(2)
+    assert client.get(f"{P}/action-note").json() == {"text": ""}
+    client.put(f"{P}/action-note", json={"text": "theirs"})
+    as_user(1)
+    assert client.get(f"{P}/action-note").json()["text"] == "mine"
+    assert client.put(f"{P}/action-note", json={"text": "x" * 10001}).status_code == 422
+    assert client.put(f"{P}/action-note", json={"text": "x" * 10000}).status_code == 200

@@ -111,6 +111,15 @@ class PersonalAccountEntry(SQLModel, table=True):
     notes: Optional[str] = None
 
 
+class PersonalActionNote(SQLModel, table=True):
+    """The one free-text note a person keeps beside their Actions checklist."""
+    __tablename__ = "tbl_personal_action_note"
+
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(unique=True, index=True)
+    text: str = ""
+
+
 class PersonalAction(SQLModel, table=True):
     """One step of the person's money-move checklist (e.g. 'Akka's EMI', HDFC -> Akka, 21,000). Shown in the order it was added."""
     __tablename__ = "tbl_personal_action"

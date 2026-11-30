@@ -92,7 +92,19 @@ def test_upgrade_downgrade_upgrade_cycle(fresh_db):
     assert r.returncode == 0, r.stdout + r.stderr
     assert _objects(cur) == (2, 2, 5, 6)
     r = _alembic("current")
-    assert "025_personal_actions" in (r.stdout + r.stderr)
+    assert "026_personal_action_note" in (r.stdout + r.stderr)
+    # 026: one note per person beside the Actions; a downgrade removes only that table
+    cur.execute("INSERT INTO tbl_personal_action_note (user_id, text) VALUES (1, 'first')")
+    with pytest.raises(psycopg2.errors.UniqueViolation):                                   # one note per person
+        cur.execute("INSERT INTO tbl_personal_action_note (user_id, text) VALUES (1, 'second')")
+    r = _alembic("downgrade", "025_personal_actions")
+    assert r.returncode == 0, r.stdout + r.stderr
+    cur.execute("SELECT count(*) FROM information_schema.tables WHERE table_name = 'tbl_personal_action_note'")
+    assert cur.fetchone()[0] == 0
+    cur.execute("SELECT count(*) FROM information_schema.tables WHERE table_name = 'tbl_personal_action'")
+    assert cur.fetchone()[0] == 1                                                          # the actions are untouched
+    r = _alembic("upgrade", "head")
+    assert r.returncode == 0, r.stdout + r.stderr
     # 025: Personal Finance actions; a downgrade removes only that table
     cur.execute("INSERT INTO tbl_personal_action (user_id, action) VALUES (1, 'Loan EMI') RETURNING amount, is_done")
     assert cur.fetchone() == (0, False)                                                    # amount defaults to 0, status to not done
