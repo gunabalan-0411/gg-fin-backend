@@ -92,7 +92,18 @@ def test_upgrade_downgrade_upgrade_cycle(fresh_db):
     assert r.returncode == 0, r.stdout + r.stderr
     assert _objects(cur) == (2, 2, 5, 6)
     r = _alembic("current")
-    assert "024_tv_devices" in (r.stdout + r.stderr)
+    assert "025_personal_actions" in (r.stdout + r.stderr)
+    # 025: Personal Finance actions; a downgrade removes only that table
+    cur.execute("INSERT INTO tbl_personal_action (user_id, action) VALUES (1, 'Loan EMI') RETURNING amount, is_done")
+    assert cur.fetchone() == (0, False)                                                    # amount defaults to 0, status to not done
+    r = _alembic("downgrade", "024_tv_devices")
+    assert r.returncode == 0, r.stdout + r.stderr
+    cur.execute("SELECT count(*) FROM information_schema.tables WHERE table_name = 'tbl_personal_action'")
+    assert cur.fetchone()[0] == 0
+    cur.execute("SELECT count(*) FROM information_schema.tables WHERE table_name = 'tbl_tv_device'")
+    assert cur.fetchone()[0] == 1                                                          # nothing else is touched
+    r = _alembic("upgrade", "head")
+    assert r.returncode == 0, r.stdout + r.stderr
     # 024: TV devices + pairing codes; a downgrade removes only those two tables
     cur.execute("SELECT count(*) FROM information_schema.tables WHERE table_name IN ('tbl_tv_device', 'tbl_tv_pairing')")
     assert cur.fetchone()[0] == 2

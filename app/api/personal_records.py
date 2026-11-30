@@ -1,8 +1,8 @@
 """
-Personal Finance: savings accounts, friendly lends, friendly borrows (what the person owes), gifts received and investments of the LOGGED-IN person. Every row belongs to one user: another login
+Personal Finance: savings accounts, friendly lends, friendly borrows (what the person owes), gifts received and investments and money-move actions of the LOGGED-IN person. Every row belongs to one user: another login
 sees none of them and cannot change or delete them (they get "not found"). Mounted under /api/personal (see app/main.py).
 """
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Annotated, Literal, Optional
 
@@ -12,7 +12,7 @@ from sqlmodel import Session, select
 
 from app.api.deps import get_current_user
 from app.core.database import get_session
-from app.models.personal_records import PersonalBorrow, PersonalGift, PersonalInvestment, PersonalLend, PersonalSaving
+from app.models.personal_records import PersonalAction, PersonalBorrow, PersonalGift, PersonalInvestment, PersonalLend, PersonalSaving
 from app.models.user import User
 
 router = APIRouter()
@@ -152,6 +152,34 @@ class InvestmentRead(Read, InvestmentIn):
     id: int
 
 
+class ActionIn(BaseModel):
+    action: str
+    from_account: Text = None
+    to_account: Text = None
+    amount: Decimal = Decimal(0)                    # 0 is allowed ("transfer whatever is left")
+    balance: Optional[Decimal] = None
+    is_done: bool = False
+
+    @field_validator("action")
+    @classmethod
+    def _required(cls, v: str) -> str:
+        v = (v or "").strip()
+        if not v:
+            raise ValueError("required")
+        return v
+
+    @field_validator("amount")
+    @classmethod
+    def _not_negative(cls, v: Decimal) -> Decimal:
+        if v < 0:
+            raise ValueError("the amount cannot be negative")
+        return v
+
+
+class ActionRead(Read, ActionIn):
+    id: int
+
+
 class GiftIn(BaseModel):
     gift_type: Literal["money", "gold", "other"]
     amount: Optional[Decimal] = None            # money: how much
@@ -215,6 +243,15 @@ class InvestmentPatch(BaseModel):
     current_value: Optional[Decimal] = None
     invested_date: Optional[date] = None
     notes: Optional[str] = None
+
+
+class ActionPatch(BaseModel):
+    action: Optional[str] = None
+    from_account: Optional[str] = None
+    to_account: Optional[str] = None
+    amount: Optional[Decimal] = None
+    balance: Optional[Decimal] = None
+    is_done: Optional[bool] = None
 
 
 class GiftPatch(BaseModel):
@@ -411,6 +448,84 @@ def update_investment(rid: int, patch: InvestmentPatch, session: Session = Depen
 @router.delete("/investments/{rid}", status_code=204)
 def delete_investment(rid: int, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
     session.delete(_own(session, PersonalInvestment, rid, user))
+    session.commit()
+
+
+# ── actions (money-move checklist) ────────────────────────────────────────────────────────────────────────
+ACTION_FIELDS = ["action", "from_account", "to_account", "amount", "balance", "is_done"]
+
+
+def last_working_day(year: int, month: int) -> date:
+    """The last Monday-Friday of the month (public holidays are not known, so they count as working days)."""
+    d = date(year + (month == 12), month % 12 + 1, 1) - timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    return d
+
+
+def action_cycle_start(today: date) -> date:
+    """
+    The first day of the current checklist cycle. Every tick is cleared at the END of a month's last working day, so a new cycle starts the day
+    after it: on that last working day itself the ticks still stand, from the next day they are gone.
+    """
+    this_end = last_working_day(today.year, today.month)
+    if today > this_end:
+        return this_end + timedelta(days=1)
+    prev = today.replace(day=1) - timedelta(days=1)
+    return last_working_day(prev.year, prev.month) + timedelta(days=1)
+
+
+def _expire_ticks(session: Session, user_id: int, today: date) -> None:
+    """Untick what was ticked before the current cycle began (done when the list is read, so no scheduler is needed)."""
+    start = action_cycle_start(today)
+    stale = [r for r in session.exec(select(PersonalAction).where(PersonalAction.user_id == user_id, PersonalAction.is_done == True)).all()  # noqa: E712
+             if r.done_on is None or r.done_on < start]
+    for r in stale:
+        r.is_done, r.done_on = False, None
+        session.add(r)
+    if stale:
+        session.commit()
+
+
+@router.get("/actions", response_model=list[ActionRead])
+def list_actions(session: Session = Depends(get_session), user: User = Depends(get_current_user)):
+    """In the order they were added. Ticks from before the last month-end are cleared first."""
+    _expire_ticks(session, user.id, date.today())
+    return session.exec(select(PersonalAction).where(PersonalAction.user_id == user.id).order_by(PersonalAction.id)).all()
+
+
+@router.post("/actions/untick-all", response_model=list[ActionRead])
+def untick_all_actions(session: Session = Depends(get_session), user: User = Depends(get_current_user)):
+    """Start the checklist again: every action back to Pending."""
+    for r in session.exec(select(PersonalAction).where(PersonalAction.user_id == user.id, PersonalAction.is_done == True)).all():  # noqa: E712
+        r.is_done, r.done_on = False, None
+        session.add(r)
+    session.commit()
+    return session.exec(select(PersonalAction).where(PersonalAction.user_id == user.id).order_by(PersonalAction.id)).all()
+
+
+@router.post("/actions", response_model=ActionRead, status_code=201)
+def create_action(payload: ActionIn, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
+    return _save(session, PersonalAction(user_id=user.id, done_on=date.today() if payload.is_done else None, **payload.model_dump()))
+
+
+@router.patch("/actions/{rid}", response_model=ActionRead)
+def update_action(rid: int, patch: ActionPatch, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
+    row = _own(session, PersonalAction, rid, user)
+    new = _validate(ActionIn, _merged(row, patch, ACTION_FIELDS))
+    was_done = row.is_done
+    for k, v in new.model_dump().items():
+        setattr(row, k, v)
+    if not row.is_done:
+        row.done_on = None
+    elif not was_done or row.done_on is None:        # newly ticked: remember the day
+        row.done_on = date.today()
+    return _save(session, row)
+
+
+@router.delete("/actions/{rid}", status_code=204)
+def delete_action(rid: int, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
+    session.delete(_own(session, PersonalAction, rid, user))
     session.commit()
 
 

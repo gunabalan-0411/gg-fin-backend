@@ -1,5 +1,5 @@
 """
-Personal Finance records that belong to ONE login (user_id) and are never shown to another: savings accounts, friendly lends, friendly borrows (money the person owes), gifts received, investments.
+Personal Finance records that belong to ONE login (user_id) and are never shown to another: savings accounts, friendly lends, friendly borrows (money the person owes), gifts received, investments, money-move actions (a to-do list).
 """
 import datetime
 from decimal import Decimal
@@ -109,3 +109,18 @@ class PersonalAccountEntry(SQLModel, table=True):
     amount: Decimal = Field(decimal_places=2, max_digits=14)                       # funds are > 0; adjustments are signed
     kind: str = "fund"                                                            # fund | adjustment
     notes: Optional[str] = None
+
+
+class PersonalAction(SQLModel, table=True):
+    """One step of the person's money-move checklist (e.g. 'Akka's EMI', HDFC -> Akka, 21,000). Shown in the order it was added."""
+    __tablename__ = "tbl_personal_action"
+
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(index=True)
+    action: str
+    from_account: Optional[str] = None                                # where the money leaves (free text: 'Gu HDFC')
+    to_account: Optional[str] = None                                  # where it goes
+    amount: Decimal = Field(default=0, decimal_places=2, max_digits=14)
+    balance: Optional[Decimal] = Field(default=None, decimal_places=2, max_digits=14)   # what is left / expected after, when known
+    is_done: bool = Field(default=False)
+    done_on: Optional[datetime.date] = None                           # the day it was ticked; a tick older than the current month-end cycle no longer counts
