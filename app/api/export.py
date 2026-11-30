@@ -241,9 +241,11 @@ def export_customer_pdf(
     total_paid = sum(float(t.amount) for t in paid_txns)
 
     if is_iop:
-        # IOP: transactions are interest-only; balance = principal - principal_paid
+        # IOP: transactions are interest-only; balance = amount given - principal_paid (the loan when no amount given is recorded)
+        from app.services.iop_split_service import balance_base
         principal_paid = float(getattr(customer, "principal_paid", 0) or 0)
-        outstanding    = loan_amount - principal_paid
+        given          = balance_base(loan_amount, getattr(customer, "disbursed_amount", None))
+        outstanding    = float(given if given is not None else loan_amount) - principal_paid
     else:
         # EDI: transactions reduce the principal directly
         outstanding = loan_amount - total_paid

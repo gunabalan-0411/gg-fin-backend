@@ -4,6 +4,7 @@ from typing import Optional, List, Dict
 from sqlmodel import Session, select, func
 
 from app.repositories.customer_repo import EdiCustomerRepo, IopCustomerRepo
+from app.services.iop_split_service import balance_base
 from app.schemas.customer import (
     EdiCustomerCreate, EdiCustomerUpdate,
     IopCustomerCreate, IopCustomerUpdate,
@@ -101,15 +102,15 @@ class IopCustomerService:
     def next_id(self) -> int:
         return self.repo.max_id() + 1
 
-    def _iop_balance(self, loan_amount, principal_paid) -> tuple[Decimal, bool]:
-        loan = Decimal(str(loan_amount or 0))
+    def _iop_balance(self, loan_amount, principal_paid, disbursed_amount=None) -> tuple[Decimal, bool]:
+        base = balance_base(loan_amount, disbursed_amount) or Decimal(0)      # principal is paid back against what was GIVEN
         paid = Decimal(str(principal_paid or 0))
-        balance = loan - paid
+        balance = base - paid
         return balance, balance <= 0
 
     def create(self, payload: IopCustomerCreate):
         data = payload.model_dump()
-        balance, closed = self._iop_balance(data.get("loan_amount"), data.get("principal_paid"))
+        balance, closed = self._iop_balance(data.get("loan_amount"), data.get("principal_paid"), data.get("disbursed_amount"))
         if payload.is_closed is False and closed and Decimal(str(data.get("loan_amount") or 0)) > 0:
             raise NewAccountWouldCloseError(IOP_WOULD_CLOSE)           # same rule as EDI: never silently create a closed "new" account
         data["outstanding_balance"] = balance
@@ -123,7 +124,8 @@ class IopCustomerService:
         update_data = payload.model_dump(exclude_none=True)
         new_loan = update_data.get("loan_amount", customer.loan_amount)
         new_paid = update_data.get("principal_paid", customer.principal_paid)
-        balance, _ = self._iop_balance(new_loan, new_paid)
+        new_given = update_data.get("disbursed_amount", customer.disbursed_amount)
+        balance, _ = self._iop_balance(new_loan, new_paid, new_given)
         update_data["outstanding_balance"] = balance
         return self.repo.update(customer, update_data)
 

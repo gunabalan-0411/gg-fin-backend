@@ -2,7 +2,7 @@
 IOP collections that are part interest, part principal (e.g. 10,000 = 500 interest + 9,500 principal).
 
 * the TRANSACTION keeps the interest only (so IOP profit stays interest);
-* the principal is added to the customer's existing `principal_paid` and the balance (loan - principal_paid) is recalculated;
+* the principal is added to the customer's existing `principal_paid` and the balance (amount GIVEN - principal_paid; the loan when nothing is recorded as given) is recalculated;
 * the principal is remembered on the transaction (`principal_amount`), so re-submitting the same sheet, correcting the amount or
   deleting the transaction moves `principal_paid` by the DIFFERENCE only - never twice;
 * a principal larger than the remaining balance (or than the amount collected) is refused BEFORE anything is saved;
@@ -24,6 +24,17 @@ from app.models.transaction import IopTransaction
 
 def _inr(n: Decimal | float | int) -> str:
     return f"₹{Decimal(str(n)):,.0f}"
+
+
+def balance_base(loan_amount: Any, disbursed_amount: Any) -> Optional[Decimal]:
+    """
+    What the principal is paid back AGAINST: the amount actually GIVEN to the customer (the loan of 1,00,000 with 3,000 interest kept
+    up front was given as 97,000 - so 97,000 principal brings the balance to 0). Accounts with no amount given fall back to the loan.
+    """
+    given = Decimal(str(disbursed_amount)) if disbursed_amount not in (None, "") else Decimal(0)
+    if given > 0:
+        return given
+    return Decimal(str(loan_amount)) if loan_amount not in (None, "") else None
 
 
 def parse_date(text: Any) -> Optional[date]:
@@ -77,9 +88,9 @@ def plan(session: Session, records: Sequence[Any]) -> list[dict]:
         before = after = None
         if customer is not None:
             paid = paid_now.get(cid, Decimal(str(customer.principal_paid or 0)))
-            if customer.loan_amount is not None:
-                loan = Decimal(str(customer.loan_amount))
-                before, after = loan - paid, loan - paid - delta
+            base = balance_base(customer.loan_amount, customer.disbursed_amount)
+            if base is not None:
+                before, after = base - paid, base - paid - delta
                 if error is None and delta > 0 and after < 0:
                     error = f"The principal {_inr(principal)} is more than the balance {_inr(before)} of {customer.customer_name or 'this customer'}"
             paid_now[cid] = paid + delta
@@ -99,6 +110,7 @@ def apply_delta(session: Session, customer_id: int, delta: Decimal) -> None:
     if customer is None:
         return
     customer.principal_paid = Decimal(str(customer.principal_paid or 0)) + delta
-    if customer.loan_amount is not None:
-        customer.outstanding_balance = Decimal(str(customer.loan_amount)) - customer.principal_paid
+    base = balance_base(customer.loan_amount, customer.disbursed_amount)
+    if base is not None:
+        customer.outstanding_balance = base - customer.principal_paid
     session.add(customer)

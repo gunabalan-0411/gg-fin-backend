@@ -251,3 +251,45 @@ def test_the_save_itself_ignores_principal_on_an_unpaid_row(client, conn, sessio
     IopTransactionService(session).upsert(1, date(2026, 10, 17), 500, "ONLINE", False, 5000)
     assert customer(conn)[0] == 0.0
     assert txns(conn) == [(500.0, 0.0, "UNPAID", "ONLINE")]
+
+
+# ── the principal is paid back against the amount GIVEN, not the loan ──────────────────────────────────────
+def given_iop(conn, cid=1, loan=100000, given=97000, paid=0):
+    iop(conn, cid=cid, loan=loan, paid=paid)
+    conn.execute(text("UPDATE tbl_iop_customer SET disbursed_amount = :g, outstanding_balance = :o WHERE customer_id = :i"),
+                 {"g": given, "o": given - paid, "i": cid})
+
+
+def test_the_balance_is_the_amount_given_minus_the_principal_paid(client, conn):                   # IS-15
+    given_iop(conn, loan=100000, given=97000)                                       # 1,00,000 loan, 97,000 handed over, 3,000 interest kept
+    r = submit(client, rec(amount=100000, principal=97000))                          # 97,000 principal + 3,000 interest
+    assert r.status_code == 200, r.text
+    assert txns(conn) == [(3000.0, 97000.0, "PAID", "CASH")]
+    assert customer(conn) == (97000.0, 0.0, False)                                  # 97,000 - 97,000 = 0 (it was 3,000 when counted from the loan)
+
+
+def test_the_check_shows_the_balance_from_the_amount_given(client, conn):                          # IS-15
+    given_iop(conn, loan=100000, given=97000)
+    plan = client.post(CHECK, json={"records": [rec(amount=100000, principal=97000)]}).json()
+    row = plan["rows"][0] if isinstance(plan, dict) and "rows" in plan else plan[0]
+    assert (float(row["balance_before"]), float(row["balance_after"])) == (97000.0, 0.0)
+
+
+def test_a_principal_above_the_amount_given_is_refused(client, conn):                              # IS-15
+    given_iop(conn, loan=100000, given=97000)
+    r = submit(client, rec(amount=98000, principal=97500))
+    assert r.status_code in (400, 422) and txns(conn) == []
+
+
+def test_without_an_amount_given_the_loan_is_used_as_before(client, conn):                         # IS-15
+    iop(conn, loan=20000, paid=0)
+    conn.execute(text("UPDATE tbl_iop_customer SET disbursed_amount = NULL WHERE customer_id = 1"))
+    assert submit(client, rec(amount=10000, principal=9500)).status_code == 200
+    assert customer(conn) == (9500.0, 10500.0, False)
+
+
+def test_editing_a_customer_recalculates_the_balance_from_the_amount_given(client, conn):          # IS-15
+    given_iop(conn, loan=100000, given=97000)
+    r = client.patch("/api/customers/iop/1", json={"principal_paid": 97000})
+    assert r.status_code == 200, r.text
+    assert customer(conn)[1] == 0.0
