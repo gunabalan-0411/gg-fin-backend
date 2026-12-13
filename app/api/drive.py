@@ -98,7 +98,7 @@ def drive_export(
     session: Session = Depends(get_session),
     _=Depends(get_current_user),
 ):
-    """pg_dump → upload to Google Drive at gg_fin/db_bck_up."""
+    """pg_dump → upload to Google Drive at Business/Tickbook/gg_fin/db_bck_up."""
     try:
         result = drive_service.export_to_drive(session)
         return result
@@ -113,7 +113,7 @@ def drive_files(
     session: Session = Depends(get_session),
     _=Depends(get_current_user),
 ):
-    """List backup files in the gg_fin/db_bck_up Drive folder."""
+    """List backup files in the Business/Tickbook/gg_fin/db_bck_up Drive folder."""
     try:
         files = drive_service.list_files(session)
         return {"data": files}

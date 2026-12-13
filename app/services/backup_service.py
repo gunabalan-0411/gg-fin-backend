@@ -139,24 +139,9 @@ class BackupService:
         return build("drive", "v3", credentials=creds)
 
     def _ensure_drive_folders(self, service) -> str:
-        """Return the Drive ID of gg_fin/backup/all_tables, creating if needed."""
-
-        def find_or_create(name: str, parent_id: str | None = None) -> str:
-            q = f"name='{name}' and mimeType='application/vnd.google-apps.folder' and trashed=false"
-            if parent_id:
-                q += f" and '{parent_id}' in parents"
-            results = service.files().list(q=q, fields="files(id)").execute()
-            files = results.get("files", [])
-            if files:
-                return files[0]["id"]
-            meta: dict = {"name": name, "mimeType": "application/vnd.google-apps.folder"}
-            if parent_id:
-                meta["parents"] = [parent_id]
-            return service.files().create(body=meta, fields="id").execute()["id"]
-
-        gf = find_or_create("gg_fin")
-        bf = find_or_create("backup", gf)
-        return find_or_create("all_tables", bf)
+        """Return the Drive ID of Business/Tickbook/gg_fin/backup/all_tables (from My Drive), creating what is missing."""
+        from app.services.drive_service import DRIVE_BASE, _get_folder_by_path
+        return _get_folder_by_path(service, [*DRIVE_BASE, "gg_fin", "backup", "all_tables"])
 
     # ── pg_dump / psql ────────────────────────────────────────────────────
 

@@ -20,7 +20,7 @@ AUTO_MATCH_THRESHOLD = 90  # score >= this → auto-matched
 _IDLE_UNLOAD_SECONDS = 300  # unload model after 5 min of inactivity
 
 _MODEL_SIZE = "small"  # faster-whisper resolves this to its own HF repo internally
-_DRIVE_MODEL_FOLDER = ["gg_fin", "voice_model"]  # My Drive → gg_fin → voice_model
+_DRIVE_MODEL_SUBFOLDER = ["gg_fin", "voice_model"]  # under drive_service.DRIVE_BASE: My Drive → Business → Tickbook → gg_fin → voice_model
 
 # Local on-disk cache for the currently running container — ephemeral (no Railway
 # volume needed); Google Drive is now the persistent store across deploys/restarts.
@@ -80,11 +80,11 @@ def _get_drive_service_for_model():
 
 def _download_model_from_drive() -> bool:
     """Download model files from Drive's gg_fin/voice_model folder. Returns False if not present there."""
-    from app.services.drive_service import _get_folder_by_path
+    from app.services.drive_service import DRIVE_BASE, _get_folder_by_path
     from googleapiclient.http import MediaIoBaseDownload  # type: ignore
 
     service = _get_drive_service_for_model()
-    folder_id = _get_folder_by_path(service, _DRIVE_MODEL_FOLDER)
+    folder_id = _get_folder_by_path(service, [*DRIVE_BASE, *_DRIVE_MODEL_SUBFOLDER])
 
     results = service.files().list(
         q=f"'{folder_id}' in parents and trashed=false",
@@ -110,11 +110,11 @@ def _download_model_from_drive() -> bool:
 
 def _upload_model_to_drive() -> None:
     """Upload the locally-cached model files to Drive's gg_fin/voice_model folder."""
-    from app.services.drive_service import _get_folder_by_path
+    from app.services.drive_service import DRIVE_BASE, _get_folder_by_path
     from googleapiclient.http import MediaFileUpload  # type: ignore
 
     service = _get_drive_service_for_model()
-    folder_id = _get_folder_by_path(service, _DRIVE_MODEL_FOLDER)
+    folder_id = _get_folder_by_path(service, [*DRIVE_BASE, *_DRIVE_MODEL_SUBFOLDER])
 
     existing = service.files().list(
         q=f"'{folder_id}' in parents and trashed=false",
@@ -144,10 +144,10 @@ def _flatten_hf_snapshot(snapshot_dir: str) -> None:
 
 def _delete_model_from_drive() -> int:
     """Delete all files in Drive's gg_fin/voice_model folder. Returns count deleted."""
-    from app.services.drive_service import _get_folder_by_path
+    from app.services.drive_service import DRIVE_BASE, _get_folder_by_path
 
     service = _get_drive_service_for_model()
-    folder_id = _get_folder_by_path(service, _DRIVE_MODEL_FOLDER)
+    folder_id = _get_folder_by_path(service, [*DRIVE_BASE, *_DRIVE_MODEL_SUBFOLDER])
     results = service.files().list(
         q=f"'{folder_id}' in parents and trashed=false",
         fields="files(id, name)", pageSize=20,

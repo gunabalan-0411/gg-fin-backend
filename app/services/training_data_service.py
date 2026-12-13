@@ -1,5 +1,5 @@
 """
-Training data -> Google Drive (My Drive / fintech / ocr|voice / <date> /).
+Training data -> Google Drive (My Drive / Business / Tickbook / fintech / ocr|voice / <date> /).
 
 NOTHING here touches the server's disk: the CSV is built in memory and every file is streamed to Drive from a BytesIO.
 The browser sends the page image / the WAV recordings with the request; the server only relays them.
@@ -21,7 +21,7 @@ from app.services import drive_service
 
 log = logging.getLogger(__name__)
 
-ROOT_FOLDER = "fintech"           # top level of My Drive — deliberately NOT inside gg_fin
+ROOT_FOLDER = "fintech"           # beside gg_fin under Business / Tickbook — deliberately NOT inside gg_fin
 IMAGE_TYPES = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png"}
 AUDIO_TYPES = {"wav": "audio/wav", "webm": "audio/webm", "ogg": "audio/ogg", "mp4": "audio/mp4", "m4a": "audio/mp4"}
 _RESUMABLE_OVER = 5 * 1024 * 1024
@@ -107,7 +107,11 @@ def _upload(service, folder_id: str, name: str, data: bytes, mimetype: str) -> s
 
 
 def _folder(service, kind: str, day: str) -> str:
-    return drive_service._get_folder_by_path(service, [ROOT_FOLDER, kind, day])
+    return drive_service._get_folder_by_path(service, [*drive_service.DRIVE_BASE, ROOT_FOLDER, kind, day])
+
+
+def _label(kind: str, day: str) -> str:
+    return "/".join([*drive_service.DRIVE_BASE, ROOT_FOLDER, kind, day])
 
 
 # ── OCR: one page image + its summary table ───────────────────────────────────
@@ -136,7 +140,7 @@ def save_ocr_page(session: Session, *, image: bytes, image_ext: str, page: int, 
     except Exception as exc:
         log.warning("Training data (OCR) upload failed: %s", exc)
         raise DriveUploadFailed(f"Google Drive upload failed: {exc}") from exc
-    return {"saved": len(final_rows), "folder": f"{ROOT_FOLDER}/ocr/{day}", "files": [image_name, csv_name]}
+    return {"saved": len(final_rows), "folder": _label("ocr", day), "files": [image_name, csv_name]}
 
 
 # ── Voice: recordings (+ full transcription) and one table ────────────────────
@@ -179,4 +183,4 @@ def save_voice_batch(session: Session, *, recordings: list[Recording], rows: lis
     except Exception as exc:
         log.warning("Training data (voice) upload failed: %s", exc)
         raise DriveUploadFailed(f"Google Drive upload failed: {exc}") from exc
-    return {"saved": len(final_rows), "folder": f"{ROOT_FOLDER}/voice/{day}", "files": uploaded}
+    return {"saved": len(final_rows), "folder": _label("voice", day), "files": uploaded}

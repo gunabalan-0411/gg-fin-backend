@@ -1,7 +1,7 @@
 """
 Training data -> Google Drive (OCR page + table, Voice recordings + table).
 
-Covers: folder layout (fintech at the top of My Drive), the ONE csv format shared by OCR and Voice, date normalisation,
+Covers: folder layout (My Drive / Business / Tickbook / fintech), the ONE csv format shared by OCR and Voice, date normalisation,
 validation, Drive failures, the removed dataset module, and — the hard rule — that nothing is left on the server's disk.
 """
 import csv
@@ -81,16 +81,16 @@ def test_ocr_saves_image_then_csv_under_fintech_ocr_date(client, drive):        
     r = post_ocr(client)
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["saved"] == 2 and body["folder"] == "fintech/ocr/2026-10-17"
+    assert body["saved"] == 2 and body["folder"] == "Business/Tickbook/fintech/ocr/2026-10-17"
 
     image, table = drive.uploads                                                     # image FIRST: a csv never points at a missing file
-    assert image["path"] == table["path"] == "fintech/ocr/2026-10-17"
+    assert image["path"] == table["path"] == "Business/Tickbook/fintech/ocr/2026-10-17"
     assert image["data"] == JPEG and image["mimetype"] == "image/jpeg" and image["name"].endswith("_p001.jpg")
     assert table["name"] == image["name"].rsplit(".", 1)[0] + ".csv" and table["mimetype"] == "text/csv"
     assert body["files"] == [image["name"], table["name"]]
 
-    # `fintech` is a top-level folder in My Drive — not inside gg_fin
-    assert drive.folders() == ["fintech", "fintech/ocr", "fintech/ocr/2026-10-17"]
+    # `fintech` sits under Business / Tickbook, beside gg_fin — not inside it
+    assert drive.folders() == ["Business", "Business/Tickbook", "Business/Tickbook/fintech", "Business/Tickbook/fintech/ocr", "Business/Tickbook/fintech/ocr/2026-10-17"]
     assert not any("gg_fin" in f for f in drive.folders())
 
     rows = read_csv(table["data"])
@@ -111,9 +111,9 @@ def test_ocr_folder_date_is_the_earliest_row_date_unless_requested(client, drive
     rows = ocr_rows()
     rows[0]["date"] = "18-10-2026"
     post_ocr(client, rows=rows)
-    assert drive.uploads[-1]["path"] == "fintech/ocr/2026-10-17"
+    assert drive.uploads[-1]["path"] == "Business/Tickbook/fintech/ocr/2026-10-17"
     post_ocr(client, rows=rows, folder_date="2026-10-16")
-    assert drive.uploads[-1]["path"] == "fintech/ocr/2026-10-16"
+    assert drive.uploads[-1]["path"] == "Business/Tickbook/fintech/ocr/2026-10-16"
 
 
 def test_png_image_is_accepted_and_keeps_its_type(client, drive):
@@ -133,14 +133,14 @@ def test_two_submits_in_the_same_second_never_overwrite_each_other(client, drive
 def test_voice_saves_recordings_transcriptions_and_one_csv(client, drive):           # T2-02
     r = post_voice(client)
     assert r.status_code == 200, r.text
-    assert r.json()["folder"] == "fintech/voice/2026-10-17"
+    assert r.json()["folder"] == "Business/Tickbook/fintech/voice/2026-10-17"
 
     wavs = [u for u in drive.uploads if u["name"].endswith(".wav")]
     txts = [u for u in drive.uploads if u["name"].endswith(".txt")]
     tables = [u for u in drive.uploads if u["name"].endswith(".csv")]
     assert len(wavs) == 2 and len(tables) == 1
     assert len(txts) == 1                                                            # rec2 had no transcription -> no empty .txt
-    assert all(u["path"] == "fintech/voice/2026-10-17" for u in drive.uploads)
+    assert all(u["path"] == "Business/Tickbook/fintech/voice/2026-10-17" for u in drive.uploads)
     assert wavs[0]["data"] == WAV and wavs[0]["name"].endswith("_rec01.wav") and wavs[1]["name"].endswith("_rec02.wav")
     assert txts[0]["data"].decode("utf-8") == "செல்வம் 400 கண்ணன் 200"
     assert txts[0]["name"] == wavs[0]["name"].rsplit(".", 1)[0] + ".txt"
@@ -153,8 +153,8 @@ def test_voice_saves_recordings_transcriptions_and_one_csv(client, drive):      
 def test_voice_csv_has_exactly_the_ocr_columns(client, drive):                         # T2-06
     post_ocr(client)
     post_voice(client)
-    ocr_csv = next(u for u in drive.uploads if u["path"].startswith("fintech/ocr") and u["name"].endswith(".csv"))
-    voice_csv = next(u for u in drive.uploads if u["path"].startswith("fintech/voice") and u["name"].endswith(".csv"))
+    ocr_csv = next(u for u in drive.uploads if u["path"].startswith("Business/Tickbook/fintech/ocr") and u["name"].endswith(".csv"))
+    voice_csv = next(u for u in drive.uploads if u["path"].startswith("Business/Tickbook/fintech/voice") and u["name"].endswith(".csv"))
     assert read_csv(ocr_csv["data"])[0] == read_csv(voice_csv["data"])[0] == CSV_COLUMNS
     v = read_csv(voice_csv["data"])[1]
     assert v[:6] == ["Selvam", "2026-10-17", "400", "EDI", "CASH", "selvem"] and v[7] == "picked"

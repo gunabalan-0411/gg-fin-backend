@@ -25,8 +25,12 @@ _DRIVE_SCOPES = [
 _GOOGLE_AUTH_URI = "https://accounts.google.com/o/oauth2/auth"
 _GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
 
-# Nested folder path: My Drive → gg_fin → db_bck_up
-_FOLDER_PATH = ["gg_fin", "db_bck_up"]
+# Everything TickBook keeps in Drive lives under My Drive → Business → Tickbook (the user moved gg_fin / fintech there, 2026-12-13).
+# Moving folders keeps their ids, so ids saved earlier (e.g. the backup folder) still work; paths are looked up from here.
+DRIVE_BASE = ["Business", "Tickbook"]
+
+# Nested folder path: My Drive → Business → Tickbook → gg_fin → db_bck_up
+_FOLDER_PATH = [*DRIVE_BASE, "gg_fin", "db_bck_up"]
 _MAX_BACKUPS = 10
 
 
@@ -226,7 +230,7 @@ def _prune_old_backups(service, folder_id: str, keep: int = _MAX_BACKUPS) -> int
 # ── Export ────────────────────────────────────────────────────────────────────
 
 def export_to_drive(session: Session) -> dict:
-    """Run pg_dump and upload to Drive at gg_fin/db_bck_up, keeping last 10."""
+    """Run pg_dump and upload to Drive at Business/Tickbook/gg_fin/db_bck_up, keeping last 10."""
     d = session.get(DriveSettings, 1)
     if not d or not d.access_token:
         raise ValueError("Google Drive not connected.")
@@ -290,7 +294,7 @@ def export_to_drive(session: Session) -> dict:
 # ── List files ────────────────────────────────────────────────────────────────
 
 def list_files(session: Session) -> list:
-    """List backup files in gg_fin/db_bck_up, newest first."""
+    """List backup files in Business/Tickbook/gg_fin/db_bck_up, newest first."""
     d = session.get(DriveSettings, 1)
     if not d or not d.access_token:
         raise ValueError("Google Drive not connected.")
