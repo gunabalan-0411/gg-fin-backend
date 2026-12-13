@@ -314,14 +314,17 @@ def fuzzy_suggest(
             continue
         key = f"edi_{c.customer_id}"
         candidates.append({"customer_id": key, "name": name.lower().strip(), "display_name": name})
-        meta[key] = {"type": "edi", "id": c.customer_id, "balance": float(c.outstanding_balance or 0)}
+        meta[key] = {"type": "edi", "id": c.customer_id, "balance": float(c.outstanding_balance or 0),
+                     "loan_start_date": c.loan_start_date.isoformat() if c.loan_start_date else None}
     for c in iop:
         name = c.customer_name or ""
         if not name:
             continue
         key = f"iop_{c.customer_id}"
         candidates.append({"customer_id": key, "name": name.lower().strip(), "display_name": name})
-        meta[key] = {"type": "iop", "id": c.customer_id, "balance": float(c.outstanding_balance or 0)}
+        meta[key] = {"type": "iop", "id": c.customer_id, "balance": float(c.outstanding_balance or 0),
+                     "loan_start_date": c.loan_start_date.isoformat() if c.loan_start_date else None,
+                     "frequency": float(c.interest_payment_frequency) if c.interest_payment_frequency is not None else None}          # days between interest collections (10 / 20 / 30 ...)
     scored = get_similar_score(query, candidates)
     result = []
     for s in scored[:8]:
@@ -332,6 +335,8 @@ def fuzzy_suggest(
             "type": info.get("type", "edi"),
             "score": s["score"],
             "balance": info.get("balance", 0),
+            "loan_start_date": info.get("loan_start_date"),
+            "frequency": info.get("frequency"),
         })
     return {"data": result}
 

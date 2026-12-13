@@ -559,3 +559,26 @@ def resync(session: Session) -> dict:
     session.commit()
     return {"repointed": changed, "alias_rows": int(session.execute(text("SELECT count(*) FROM tbl_customer_alias")).scalar()),
             "mismatch_rows": int(session.execute(text("SELECT count(*) FROM tbl_customer_ai_mismatch")).scalar())}
+
+
+def customer_facts(session: Session, ftype: str, ids: Sequence[int]) -> dict[int, dict]:
+    """Loan start date (and, for IOP, the interest frequency in days) of these customers - shown under each name in the name dropdown."""
+    from sqlmodel import select
+    from app.models.customer import EdiCustomer, IopCustomer
+    ids = sorted({int(i) for i in ids if i is not None})
+    if not ids:
+        return {}
+    model = IopCustomer if ftype == "IOP" else EdiCustomer
+    rows = session.exec(select(model).where(model.customer_id.in_(ids))).all()
+    return {
+        r.customer_id: {
+            "loan_start_date": r.loan_start_date.isoformat() if r.loan_start_date else None,
+            "frequency": _days(getattr(r, "interest_payment_frequency", None)) if ftype == "IOP" else None,
+        }
+        for r in rows
+    }
+
+
+def _days(value: Any) -> Optional[float]:
+    """The interest frequency as a plain number (stored as a decimal: 10.00 -> 10.0)."""
+    return float(value) if value is not None else None

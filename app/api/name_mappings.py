@@ -87,7 +87,11 @@ def suggest(body: SuggestRequest, session: Session = Depends(get_session), _=Dep
         ftype = svc.normalize_type(body.finance_type)
         index = svc.MappingIndex(session)
         cands, _auto = index.suggest(ftype, body.query)
-        return {"candidates": [c.to_dict() for c in cands[: body.limit]]}
+        out = [c.to_dict() for c in cands[: body.limit]]
+        facts = svc.customer_facts(session, ftype, [c["id"] for c in out])
+        for c in out:                                   # shown under the name while typing: loan start date (+ IOP interest frequency)
+            c.update(facts.get(c["id"], {"loan_start_date": None, "frequency": None}))
+        return {"candidates": out}
     return _run(go)
 
 

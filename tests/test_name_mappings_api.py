@@ -288,6 +288,17 @@ def test_suggest_is_separate_per_finance_type(client, conn, two):
     assert [c["id"] for c in suggest(client, "Selvam", "IOP").json()["candidates"]] == [9]
 
 
+def test_suggest_carries_loan_start_date_and_iop_frequency(client, conn, two):
+    add_customer(conn, "IOP", 9, "Iota")
+    conn.execute(text("UPDATE tbl_iop_customer SET loan_start_date='2026-04-03', interest_payment_frequency=30 WHERE customer_id=9"))
+    put(client, 9, ft="IOP", mismatches=["Selvm"])
+    [c] = suggest(client, "Selvam", "IOP").json()["candidates"]
+    assert c["loan_start_date"] == "2026-04-03" and c["frequency"] == 30
+    put(client, 1, mismatches=["Selvm"])
+    [e] = suggest(client, "Selvam", "EDI").json()["candidates"]
+    assert e["frequency"] is None and "loan_start_date" in e
+
+
 # ── T-33 resync endpoint ───────────────────────────────────────────────────────────────────────────────────
 def test_resync_endpoint_repairs_pointers(client, conn, two):
     put(client, 1, aliases=["a"], mismatches=["m"])
