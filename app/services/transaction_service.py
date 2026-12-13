@@ -17,6 +17,34 @@ class BulkDeleteError(Exception):
     """A bulk delete named a transaction that is not the customer's (or is gone): refused as a whole."""
 
 
+class CopyTransactionsError(Exception):
+    """A deep copy that cannot be done; `status` is the HTTP status to answer with. Nothing was copied."""
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+def _copy_transactions(session: Session, customer_model, txn_model, from_id: int, to_id: int, fields: tuple[str, ...]) -> list:
+    """Every transaction of `from_id` (paid and unpaid) added again for `to_id` - the "Deep copy" of a customer. Checks first, so a
+    refused copy adds nothing: both accounts must exist, be different, and the new one must not have any transactions yet
+    (a second copy - a retry or a double click - would count every payment twice)."""
+    if from_id == to_id:
+        raise CopyTransactionsError("An account cannot be copied onto itself.")
+    if session.get(customer_model, from_id) is None or session.get(customer_model, to_id) is None:
+        raise CopyTransactionsError("Customer not found.", 404)
+    has_any = session.exec(select(func.count()).select_from(txn_model).where(txn_model.customer_id == to_id)).one()
+    if has_any:
+        raise CopyTransactionsError(f"#{to_id} already has transactions, so nothing was copied (they would be counted twice).", 409)
+    source = session.exec(
+        select(txn_model).where(txn_model.customer_id == from_id).order_by(txn_model.collection_date, txn_model.transaction_id)
+    ).all()
+    copies = [txn_model(customer_id=to_id, **{f: getattr(t, f) for f in fields}) for t in source]
+    for c in copies:
+        session.add(c)
+    session.flush()
+    return copies
+
+
 def _sync_edi_balance(session: Session, customer_id: int) -> None:
     from app.models.customer import EdiCustomer
     from app.models.transaction import EdiTransaction
@@ -89,6 +117,17 @@ class EdiTransactionService:
         self.session.commit()
         return len(found)
 
+    def copy_all(self, from_customer_id: int, to_customer_id: int) -> int:
+        """Deep copy: the old account's transactions added to the new one; the new balance is then worked out from them, as always
+        for EDI (loan - what is PAID). Raises CopyTransactionsError (nothing copied). Returns how many were copied."""
+        from app.models.customer import EdiCustomer
+        from app.models.transaction import EdiTransaction
+        copies = _copy_transactions(self.session, EdiCustomer, EdiTransaction, from_customer_id, to_customer_id,
+                                    ("collection_date", "amount", "payment_mode", "payment_status"))
+        _sync_edi_balance(self.session, to_customer_id)
+        self.session.commit()
+        return len(copies)
+
     def upsert(self, customer_id: int, collection_date: date, amount: float, payment_mode: str = "CASH", is_paid: bool = True):
         status = "PAID" if is_paid else "UNPAID"
         existing = self.repo.get_by_customer_date_and_mode(customer_id, collection_date, payment_mode)
@@ -160,6 +199,18 @@ class IopTransactionService:
             self.session.delete(t)
         self.session.commit()
         return len(found)
+
+    def copy_all(self, from_customer_id: int, to_customer_id: int) -> int:
+        """Deep copy: the old account's collections (interest + the principal each one carried) added to the new one. principal_paid is
+        NOT moved here: the copy form already carries the old account's principal paid (which may also hold principal entered by hand),
+        so adding the collections' principal again would count it twice. Deleting a copied collection later takes its principal back
+        off, as for any collection. Raises CopyTransactionsError (nothing copied)."""
+        from app.models.customer import IopCustomer
+        from app.models.transaction import IopTransaction
+        copies = _copy_transactions(self.session, IopCustomer, IopTransaction, from_customer_id, to_customer_id,
+                                    ("collection_date", "amount", "payment_mode", "payment_status", "principal_amount"))
+        self.session.commit()
+        return len(copies)
 
     def upsert(self, customer_id: int, collection_date: date, amount: float, payment_mode: str = "CASH", is_paid: bool = True,
                principal: Decimal | float | int = 0):

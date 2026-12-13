@@ -10,7 +10,7 @@ from app.schemas.transaction import (
     EdiTransactionCreate, EdiTransactionRead, EdiTransactionUpdate,
     IopTransactionCreate, IopTransactionRead, IopTransactionUpdate,
 )
-from app.services.transaction_service import BulkDeleteError, EdiTransactionService, IopTransactionService
+from app.services.transaction_service import BulkDeleteError, CopyTransactionsError, EdiTransactionService, IopTransactionService
 
 router = APIRouter()
 
@@ -19,6 +19,12 @@ class BulkDeleteBody(BaseModel):
     """The transactions of ONE customer to delete together (the customer's transaction list: select rows, Delete selected)."""
     customer_id: int
     ids: list[int] = Field(min_length=1, max_length=2000)
+
+
+class CopyBody(BaseModel):
+    """Deep copy of a customer: every transaction of the old account is added to the new one (which must have none yet)."""
+    from_customer_id: int
+    to_customer_id: int
 
 
 # ── EDI ────────────────────────────────────────────────────────────────────
@@ -120,3 +126,20 @@ def bulk_delete_iop(body: BulkDeleteBody, session: Session = Depends(get_session
         return {"deleted": IopTransactionService(session).delete_many(body.customer_id, body.ids)}
     except BulkDeleteError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+# ── Deep copy (Customers -> Copy -> "Deep copy": the new account gets the old one's transactions too) ─────────────────────
+@router.post("/edi/copy")
+def copy_edi(body: CopyBody, session: Session = Depends(get_session), _=Depends(get_current_user)):
+    try:
+        return {"copied": EdiTransactionService(session).copy_all(body.from_customer_id, body.to_customer_id)}
+    except CopyTransactionsError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+
+
+@router.post("/iop/copy")
+def copy_iop(body: CopyBody, session: Session = Depends(get_session), _=Depends(get_current_user)):
+    try:
+        return {"copied": IopTransactionService(session).copy_all(body.from_customer_id, body.to_customer_id)}
+    except CopyTransactionsError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
