@@ -27,6 +27,20 @@ class CopyBody(BaseModel):
     to_customer_id: int
 
 
+@router.get("/next-open-date")
+def next_open_date(session: Session = Depends(get_session), _=Depends(get_current_user)):
+    """The first day with no transaction recorded after the last one that has any (EDI or IOP, paid or not): the day the next sheet
+    is about to be entered for. The customer form's Start Date calendar opens on it and highlights it. Nothing recorded yet -> null."""
+    from datetime import timedelta
+    from sqlmodel import func, select
+    from app.models.transaction import EdiTransaction, IopTransaction
+    last_edi = session.exec(select(func.max(EdiTransaction.collection_date))).one()
+    last_iop = session.exec(select(func.max(IopTransaction.collection_date))).one()
+    last = max((d for d in (last_edi, last_iop) if d is not None), default=None)
+    return {"last_recorded": last.isoformat() if last else None,
+            "next_date": (last + timedelta(days=1)).isoformat() if last else None}
+
+
 # ── EDI ────────────────────────────────────────────────────────────────────
 @router.get("/edi", response_model=list[EdiTransactionRead])
 def list_edi(
