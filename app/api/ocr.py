@@ -167,19 +167,35 @@ async def extract_page(
         rec["match_source"] = None
         rec["mapping_ref"] = None
         rec["matched_customer_name"] = None
+        rec["customer_id"] = None
+        rec["match_score"] = None
+
+        def use_fuzzy(m):
+            rec["customer_id"] = m["id"]
+            rec["match_source"] = "fuzzy"
+            rec["match_score"] = m["score"]
+
+        def use_mapping(c):
+            rec["customer_id"] = c.customer_id
+            rec["match_source"] = c.source
+            rec["mapping_ref"] = {"kind": c.source, "id": c.mapping_id}
+            rec["matched_customer_name"] = c.customer_name
+            rec["match_score"] = round(c.score, 2)
 
         if best and best["score"] >= HIGH_CONFIDENCE:
             # High confidence: stop here, no mapping lookup — the user decides from the dropdown (R-02)
-            rec["customer_id"] = best["id"]
-            rec["match_source"] = "fuzzy"
+            use_fuzzy(best)
+        elif auto is not None:
+            # Steps 2 & 3 — AI-mismatch first, then 2nd alias (both at the same 0.90 threshold)
+            use_mapping(auto)
         else:
-            rec["customer_id"] = None
-            if auto is not None:
-                # Steps 2 & 3 — AI-mismatch first, then 2nd alias (both at the same 0.90 threshold)
-                rec["customer_id"] = auto.customer_id
-                rec["match_source"] = auto.source
-                rec["mapping_ref"] = {"kind": auto.source, "id": auto.mapping_id}
-                rec["matched_customer_name"] = auto.customer_name
+            # Step 4 — nothing is confident: still fill in the closest candidate from either column. The UI colours
+            # the name by `match_score` so a weak guess stands out (fuzzy wins a tie).
+            top_map = max(mapped, key=lambda c: c.score, default=None)
+            if best and (top_map is None or best["score"] >= top_map.score):
+                use_fuzzy(best)
+            elif top_map is not None:
+                use_mapping(top_map)
 
     resp = {"page_image_b64": page_b64, "records": records}
     if mapping_warning:

@@ -39,7 +39,8 @@ def world(conn):
 
 
 def old_behaviour(session, name, product):
-    """The matching code exactly as it was before this feature (kept here as the reference for T-01)."""
+    """The plain fuzzy match (the reference for T-01). With no mappings the best fuzzy candidate is always filled in —
+    whatever its score — and `match_score` carries that score so the UI can colour it."""
     from app.models.customer import EdiCustomer, IopCustomer
     from app.models.mapping import EdiNameMap, IopNameMap
     from sqlmodel import select
@@ -49,7 +50,7 @@ def old_behaviour(session, name, product):
             if r.customer_id in active and r.customer_name_en]
     matches = ocr_service.fuzzy_match(name, pool)
     best = matches[0] if matches else None
-    return matches, (best["id"] if best and best["score"] >= 0.90 else None)
+    return matches, (best["id"] if best else None), (best["score"] if best else None)
 
 
 # ── T-01 step 1 is unchanged ───────────────────────────────────────────────────────────────────────────────
@@ -57,9 +58,10 @@ def old_behaviour(session, name, product):
                                            ("Selvan", "IOP"), ("Nobody Atall", "EDI"), ("Closed Guy", "EDI"), ("", "EDI")])
 def test_step_one_output_is_identical_to_the_previous_behaviour(extract, world, session, name, product):
     got = extract(rec(name, product))[0]
-    want_matches, want_id = old_behaviour(session, name, product)
+    want_matches, want_id, want_score = old_behaviour(session, name, product)
     assert got["customer_suggestions"] == want_matches
     assert got["customer_id"] == want_id
+    assert got["match_score"] == want_score
     assert got["mapping_suggestions"] == [] and got["mapping_ref"] is None            # nothing mapped yet
     assert got["match_source"] == ("fuzzy" if want_id else None)
 
@@ -107,11 +109,32 @@ def test_mismatch_wins_over_alias_when_both_qualify(extract, world, conn):
     assert sorted(c["id"] for c in got["mapping_suggestions"]) == [1, 2]             # both visible in column 2
 
 
-def test_nothing_qualifies_leaves_the_row_unassigned(extract, world, conn):
-    add_mapping(conn, "alias", "EDI", "Kannan", "Laxmi", cid=2)                      # "Lakshmi" ~ 85 -> shown, not assigned
+def test_nothing_confident_still_fills_the_closest_candidate_with_its_score(extract, world, conn):
+    add_mapping(conn, "alias", "EDI", "Kannan", "Laxmi", cid=2)                      # "Lakshmi" ~ 85 -> below 0.90
     got = extract(rec("Lakshmi"))[0]
-    assert got["customer_id"] is None and got["match_source"] is None and got["mapping_ref"] is None
-    assert [c["id"] for c in got["mapping_suggestions"]] == [2]                       # but offered in column 2
+    assert [c["id"] for c in got["mapping_suggestions"]] == [2]                       # offered in column 2
+    fuzzy, mapped = got["customer_suggestions"][0], got["mapping_suggestions"][0]
+    assert got["customer_id"] is not None and got["match_score"] < 0.90
+    if fuzzy["score"] >= mapped["score"]:                                             # the higher score wins, fuzzy on a tie
+        assert got["customer_id"] == fuzzy["id"] and got["match_source"] == "fuzzy" and got["mapping_ref"] is None
+        assert got["match_score"] == fuzzy["score"]
+    else:
+        assert got["customer_id"] == 2 and got["match_source"] == "alias"
+        assert got["mapping_ref"] == {"kind": "alias", "id": mapped["mapping_id"]}
+        assert got["match_score"] == round(mapped["score"], 2)
+
+
+def test_confident_matches_report_their_score(extract, world, conn):
+    got = extract(rec("Selvam"))[0]
+    assert got["customer_id"] == 1 and got["match_score"] == 1.0
+    add_mapping(conn, "ai_mismatch", "EDI", "Kannan", "Thiru", cid=2)
+    got = extract(rec("Thiru"))[0]
+    assert got["customer_id"] == 2 and got["match_source"] == "ai_mismatch" and got["match_score"] == 1.0
+
+
+def test_an_empty_name_or_empty_pool_stays_unassigned(extract, world):
+    got = extract(rec(""))[0]
+    assert got["customer_id"] is None and got["match_source"] is None and got["match_score"] is None
 
 
 # ── T-04 threshold / exact order at endpoint level ─────────────────────────────────────────────────────────
@@ -129,7 +152,8 @@ def test_mappings_of_closed_or_missing_customers_are_never_used_or_shown(extract
     add_mapping(conn, "ai_mismatch", "EDI", "Closed Guy", "Thiru", cid=3)           # customer 3 is closed
     add_mapping(conn, "ai_mismatch", "EDI", "Gone Away", "Thiru", cid=77)            # no such customer at all
     got = extract(rec("Thiru"))[0]
-    assert got["customer_id"] is None and got["mapping_suggestions"] == []
+    assert got["mapping_suggestions"] == [] and 3 != got["customer_id"]
+    assert got["match_source"] == "fuzzy" and got["customer_id"] == got["customer_suggestions"][0]["id"]
     set_closed(conn, "EDI", 3, False)                                                # account re-opened -> usable again
     got = extract(rec("Thiru"))[0]
     assert got["customer_id"] == 3 and got["match_source"] == "ai_mismatch"
@@ -137,9 +161,10 @@ def test_mappings_of_closed_or_missing_customers_are_never_used_or_shown(extract
 
 def test_edi_and_iop_mappings_stay_separate(extract, world, conn):
     add_mapping(conn, "ai_mismatch", "IOP", "Selvam", "Thiru", cid=11)
-    assert extract(rec("Thiru", "EDI"))[0]["customer_id"] is None
+    edi = extract(rec("Thiru", "EDI"))[0]
+    assert edi["mapping_suggestions"] == [] and edi["match_source"] == "fuzzy"         # only the plain fuzzy guess
     got = extract(rec("Thiru", "IOP"))[0]
-    assert got["customer_id"] == 11
+    assert got["customer_id"] == 11 and got["match_source"] == "ai_mismatch"
 
 
 # ── T-07 two customers, same word ──────────────────────────────────────────────────────────────────────────
@@ -153,7 +178,7 @@ def test_same_word_on_two_customers_lists_both_in_column_two(extract, world, con
 
 # ── T-18 ongoing collection ────────────────────────────────────────────────────────────────────────────────
 def test_a_mapping_saved_through_the_popup_is_used_by_the_next_extract(client, extract, world):
-    assert extract(rec("Thiru"))[0]["customer_id"] is None
+    assert extract(rec("Thiru"))[0]["match_source"] == "fuzzy"                      # only a weak fuzzy guess so far
     r = client.put("/api/name-mappings/customer", json={"finance_type": "EDI", "customer_id": 2, "aliases": [],
                                                        "mismatches": ["Thiru"], "resolutions": []})
     assert r.status_code == 200
